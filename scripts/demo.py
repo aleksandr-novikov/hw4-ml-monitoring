@@ -2,7 +2,6 @@
 import json, os, socket, subprocess, sys, time, urllib.request
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-os.chdir(ROOT)
 
 def get(url):
     with urllib.request.urlopen(url,timeout=3) as r: return json.load(r)
@@ -28,12 +27,17 @@ def save(name,data):
     (ROOT/'reports'/name).write_text(json.dumps(data,indent=2,ensure_ascii=False)+'\n')
 
 if __name__=='__main__':
+    os.chdir(ROOT)
     for port in (18080,19090,19093):
         with socket.socket() as s:
             if s.connect_ex(('127.0.0.1',port))==0: raise SystemExit(f'Port {port} already in use; no processes changed')
     runtime=ROOT/'runtime'/str(time.time_ns()); runtime.mkdir(parents=True)
-    previous=ROOT/'reports/notifications.jsonl'
-    if previous.exists(): previous.rename(runtime/f'notifications-{time.time_ns()}.jsonl')
+    # Remove stale success artifacts from the current result set, preserving them.
+    for name in ('notifications.jsonl','prometheus_baseline.json','prometheus_firing.json',
+                 'prometheus_recovered.json','received_firing.json','received_resolved.json',
+                 'index.html'):
+        previous=ROOT/'reports'/name
+        if previous.exists(): previous.rename(runtime/name)
     subprocess.run([sys.executable,'experiment.py','--activate','baseline'],check=True)
     commands=[
         [sys.executable,'-u','server.py'],
@@ -63,3 +67,5 @@ if __name__=='__main__':
             try:p.wait(timeout=10)
             except subprocess.TimeoutExpired: p.kill(); p.wait()
         for log in logs: log.close()
+        # An interrupted stress run must not leave the exporter in stress mode.
+        subprocess.run([sys.executable,'experiment.py','--activate','baseline'],check=True)

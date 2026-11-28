@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 os.environ.setdefault('DO_NOT_TRACK', '1')
 import numpy as np
@@ -46,10 +47,23 @@ def evaluate(frame, model, features):
         fairness=fairness(y, pred, frame.sex)), pred
 
 def write_json(path, value):
-    path.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)+'\n')
+    temp = path.with_name(path.name + '.writing')
+    temp.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)+'\n')
+    temp.replace(path)
+
+def archive_reports():
+    """Do not mix evidence from different experiments, including failed reruns."""
+    out = ROOT / 'reports'
+    files = [p for p in out.iterdir() if p.is_file() and p.name != '.gitkeep']
+    if files:
+        archive = ROOT / 'runtime' / f'experiment-{time.time_ns()}'
+        archive.mkdir(parents=True)
+        for path in files:
+            path.rename(archive / path.name)
 
 def run():
     out=ROOT/'reports'; out.mkdir(exist_ok=True)
+    archive_reports()
     data=ROOT/'data'; data.mkdir(exist_ok=True)
     credit=fetch_openml(data_id=31, as_frame=True, data_home=str(data/'openml'))
     frame=credit.data.copy()
