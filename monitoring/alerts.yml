@@ -1,0 +1,18 @@
+groups:
+  - name: ml-quality
+    rules:
+      - alert: ModelF1BelowThreshold
+        expr: ml_f1 < 0.70
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: 'F1 модели ниже учебного порога 0.70'
+          description: 'F1={{ $value }}. Проверить метки, дрейф и групповые метрики перед решением о переобучении.'
+      - alert: ModelMetricsUnavailable
+        expr: up{job="ml-demo"} == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Экспортёр метрик недоступен'

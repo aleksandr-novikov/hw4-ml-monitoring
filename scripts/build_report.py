@@ -1,0 +1,27 @@
+"""Build a readable report directly from saved experiment and delivery evidence."""
+import html
+import json
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+R = ROOT / 'reports'
+def read(name): return json.loads((R/name).read_text())
+s = read('summary.json')['scenarios']
+rows = ''.join(f'<tr><td>{label}</td><td>{s[k]["f1"]:.3f}</td><td>{s[k]["roc_auc"]:.3f}</td><td>{s[k]["positive_rate"]:.0%}</td></tr>' for k,label in [('baseline','Обычная выборка'),('age_shift','Возраст +15 лет'),('stress','Возраст +15 лет и изменение меток')])
+groups = ''.join(f'<tr><td>{label}</td><td>{g}</td><td>{v["n"]}</td><td>{v["positives"]}</td><td>{v["f1"]:.3f}</td><td>{v["tpr"]:.3f}</td><td>{v["fpr"]:.3f}</td></tr>' for k,label in [('baseline','Обычная'),('stress','Сбой')] for g in ('female','male') for v in [s[k]['fairness'][g]])
+notifications = ''.join(f'<p><strong>{status.upper()}</strong> — {html.escape(read("received_"+status+".json")[0]["received_at"])}</p>' for status in ('firing','resolved'))
+drift = []
+for k in ('baseline','age_shift','stress'):
+    metrics=read(f'evidently_{k}.json')['metrics']
+    selected={m['config'].get('column'):m['value'] for m in metrics if m['config'].get('column') in ('age','target')}
+    drift.append(f'<tr><td>{k}</td><td>{selected["age"]:.3g}</td><td>{selected["target"]:.3g}</td><td><a href="evidently_{k}.html">Открыть Evidently</a></td></tr>')
+page='''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ДЗ4 — мониторинг классификатора</title><style>
+body{font:18px/1.6 system-ui,sans-serif;color:#182d40;background:#f6f7f8;margin:0}main{max-width:1000px;margin:auto;padding:50px 34px;background:white}h1{font-size:38px;line-height:1.15}h2{margin-top:44px;font-size:27px}p{max-width:850px}table{width:100%;border-collapse:collapse;font-size:16px}th,td{text-align:left;padding:11px 9px;border-bottom:1px solid #d9e1e7}th{background:#eef3f6}a{color:#006479}code{background:#eef3f6;padding:2px 5px}small{color:#546574}.lead{font-size:23px;color:#006479}@media print{body{background:white}main{padding:0}h2{break-after:avoid}table{break-inside:avoid}}
+</style><main><small>Александр Новиков · Индивидуальное ДЗ4 · 28 ноября 2026</small><h1>Мониторинг качества классификатора</h1><p class="lead">Снижение F1 обнаружено; уведомления о сбое и восстановлении доставлены.</p>
+<h2>Данные и модель</h2><p>OpenML credit-g: 1000 записей. CatBoost обучен на 600 строках, независимые reference и current — по 200 строк. Разбиение воспроизводится с seed=42, пересечений нет. Положительный класс — good, порог решения — 0,5. Пол и personal_status исключены из признаков модели.</p>
+<h2>Сценарии и качество</h2><table><tr><th>Сценарий</th><th>F1</th><th>ROC-AUC</th><th>Доля good</th></tr>'''+rows+'''</table><p>Сначала увеличен возраст на 15 лет. Затем в той же выборке искусственно изменены 36 из 40 положительных меток женской группы (90%). Это контролируемая инъекция сбоя. В пилоте 80% не пересекали порог F1=0,70, поэтому силу сбоя увеличили. Модель не переобучалась.</p>
+<h2>Дрейф данных</h2><table><tr><th>Сценарий</th><th>age: KS p-value</th><th>target: χ² p-value</th><th>Отчёт</th></tr>'''+''.join(drift)+'''</table><p>Порог p-value — 0,05. Сдвиг возраста обнаружен, но F1 почти не изменился. Значит, дрейф признаков и ухудшение качества нужно наблюдать отдельно. Общий флаг дрейфа требует изменения 50% колонок: при локальном сбое он может не сработать. Возможны случайные срабатывания при множественных тестах.</p>
+<h2>Fairness по группам</h2><table><tr><th>Сценарий</th><th>Группа</th><th>N</th><th>good</th><th>F1</th><th>TPR</th><th>FPR</th></tr>'''+groups+'''</table><p>TPR — доля верно найденных good; FPR — доля bad, ошибочно отнесённых к good. Дополнительно считаются разрывы demographic parity, equal opportunity и equalized odds — <a href="summary.json">полные расчёты</a>. После сбоя в женской группе остаются только 4 положительных примера: TPR=1 нельзя считать доказательством высокого качества. Искусственный эксперимент не доказывает дискриминацию в реальном кредитовании.</p>
+<h2>Доставка уведомления</h2><p>Рассчитанный F1 → /metrics → Prometheus → Alertmanager → локальный HTTP-приёмник. Условие: <code>ml_f1 &lt; 0.70</code> непрерывно 15 секунд. Порог учебный. Доставка настоящая, в локальный приёмник, а не в почту или Telegram.</p>'''+notifications+'''<p><a href="received_firing.json">Полученное сообщение о сбое</a> · <a href="received_resolved.json">Полученное сообщение о восстановлении</a> · <a href="prometheus_firing.json">Состояние Prometheus</a></p><p>Восстановление выполнено возвратом baseline, а не исправлением или переобучением модели. В resolved сохраняется описание исходного сбоя; актуальный F1 подтверждает <a href="prometheus_recovered.json">новое измерение Prometheus</a>.</p>
+<h2>Вывод и ограничения</h2><p>Рабочий контур различает изменение данных и снижение качества, показывает проблемы отдельных групп и доставляет сигнал ответственному. Решение о переобучении требует анализа причины. Здесь все метки известны сразу, выборки малы, доверительные интервалы не оценены, задержка меток и промышленная нагрузка не моделируются.</p><p>Источник данных: <a href="https://www.openml.org/d/31">OpenML credit-g, ID 31</a>. Воспроизведение и версии зависимостей описаны в README проекта. Работа не отправлена в Нетологию.</p></main></html>'''
+(R/'index.html').write_text(page)
+print(R/'index.html')
