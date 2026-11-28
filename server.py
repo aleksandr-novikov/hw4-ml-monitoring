@@ -1,6 +1,7 @@
 """Local metrics endpoint and actual Alertmanager webhook receiver."""
 import json
 import math
+import sys
 import threading
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
@@ -16,9 +17,10 @@ def validate_metrics(active):
         active['fairness'][key] for key in
         ('demographic_parity_difference', 'equal_opportunity_difference')
         if active['fairness'][key] is not None]]:
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1 or not math.isfinite(value):
             raise ValueError('Invalid score')
-    if type(active['n']) is not int or active['n'] <= 0:
+    # Gauges convert integers to float; reject overflow before that conversion.
+    if type(active['n']) is not int or not 0 < active['n'] <= sys.float_info.max:
         raise ValueError('Invalid sample count')
 
 class Handler(SimpleHTTPRequestHandler):
@@ -37,7 +39,7 @@ class Handler(SimpleHTTPRequestHandler):
                 Gauge('ml_batch_samples','Number of labelled evaluation rows',registry=registry).set(active['n'])
                 payload=generate_latest(registry)
                 self.send_response(200); self.send_header('Content-Type','text/plain; version=0.0.4'); self.end_headers(); self.wfile.write(payload)
-            except (OSError,ValueError,KeyError,TypeError): self.send_error(503,'Metrics unavailable')
+            except (OSError,ValueError,KeyError,TypeError,OverflowError): self.send_error(503,'Metrics unavailable')
         else: super().do_GET()
     def do_POST(self):
         if self.path!='/webhook': self.send_error(404); return

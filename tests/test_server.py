@@ -41,6 +41,24 @@ def test_metrics_fail_closed_on_corrupt_values(endpoint):
     assert b'ml_demographic_parity_difference' not in body
 
 
+@pytest.mark.parametrize('field', [
+    'f1', 'roc_auc', 'n', 'demographic_parity_difference', 'equal_opportunity_difference'])
+@pytest.mark.parametrize('value', [10**400, -(10**400)])
+def test_oversized_numbers_return_503_and_server_recovers(endpoint, field, value):
+    request, path = endpoint
+    valid = dict(f1=.8, roc_auc=.75, n=200, fairness=dict(
+        demographic_parity_difference=.05, equal_opportunity_difference=.1))
+    invalid = {**valid, 'fairness': dict(valid['fairness'])}
+    target = invalid if field in invalid else invalid['fairness']
+    target[field] = value
+    (path/'active.json').write_text(json.dumps(invalid))
+    assert request('GET', '/metrics')[0] == 503
+    (path/'active.json').write_text(json.dumps(valid))
+    status, body = request('GET', '/metrics')
+    assert status == 200
+    assert b'ml_batch_samples 200.0' in body
+
+
 def test_invalid_webhooks_are_rejected_without_saving(endpoint):
     request, path = endpoint
     assert request('POST', '/webhook', '', {'Content-Length': 'invalid'})[0] == 400
